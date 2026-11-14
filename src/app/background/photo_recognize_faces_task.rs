@@ -458,9 +458,10 @@ impl PhotoRecognizeFacesTask {
         // recognized_at = epoch, so it still sees the whole library the first time.
         let min_recognized_at = references.iter().map(|r| r.recognized_at).min().unwrap();
 
+        let min_face_px = self.settings_state.read().min_face_px as f64;
         let unnamed: Vec<people::UnnamedEmbedding> = self
             .repo
-            .find_unnamed_with_embeddings()?
+            .find_unnamed_with_embeddings(min_face_px)?
             .into_iter()
             .filter(|face| face.detected_at > min_recognized_at)
             .collect();

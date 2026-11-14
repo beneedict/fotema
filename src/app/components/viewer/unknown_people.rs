@@ -117,6 +117,9 @@ pub enum UnknownPeopleInput {
     /// while it is on (recognition then runs automatically after naming).
     AutoRecognitionChanged(bool),
 
+    /// Minimum face size changed: rebuild the grid with the new filter.
+    MinFaceSizeChanged(u32),
+
     /// Adapt avatar size to the window layout.
     Adapt(adaptive::Layout),
 }
@@ -134,6 +137,9 @@ pub enum UnknownPeopleOutput {
 
 pub struct UnknownPeople {
     people_repo: people::Repository,
+
+    /// Faces smaller than this (shorter side, thumbnail pixels) are hidden.
+    min_face_px: f64,
 
     face_grid: TypedGridView<UnknownFaceItem, gtk::MultiSelection>,
 
@@ -270,8 +276,12 @@ impl SimpleAsyncComponent for UnknownPeople {
         // Track the auto-recognition setting so the manual button can hide when
         // it is on.
         let auto_recognition = settings_state.read().face_recognition_auto;
+        let min_face_px = settings_state.read().min_face_px as f64;
         settings_state.subscribe(sender.input_sender(), |settings| {
             UnknownPeopleInput::AutoRecognitionChanged(settings.face_recognition_auto)
+        });
+        settings_state.subscribe(sender.input_sender(), |settings| {
+            UnknownPeopleInput::MinFaceSizeChanged(settings.min_face_px)
         });
 
         let face_grid: TypedGridView<UnknownFaceItem, gtk::MultiSelection> = TypedGridView::new();
@@ -312,6 +322,7 @@ impl SimpleAsyncComponent for UnknownPeople {
 
         let model = Self {
             people_repo,
+            min_face_px,
             face_grid,
             avatars,
             status,
@@ -337,6 +348,7 @@ impl SimpleAsyncComponent for UnknownPeople {
                 // responding and GNOME never flags the app as "not responding".
                 let repo = self.people_repo.clone();
                 let show_ignored = self.show_ignored;
+                let min_face_px = self.min_face_px;
                 let (faces, has_ignored) = relm4::spawn_blocking(move || {
                     let exists = |faces: Vec<people::Face>| {
                         faces
@@ -349,7 +361,9 @@ impl SimpleAsyncComponent for UnknownPeople {
                         let has_ignored = !faces.is_empty();
                         (faces, has_ignored)
                     } else {
-                        let faces = exists(repo.find_unnamed_faces().unwrap_or_default());
+                        let faces = exists(
+                            repo.find_unnamed_faces(min_face_px).unwrap_or_default(),
+                        );
                         let has_ignored = repo
                             .find_ignored_faces()
                             .map(|v| !v.is_empty())
@@ -493,6 +507,13 @@ impl SimpleAsyncComponent for UnknownPeople {
             UnknownPeopleInput::AutoRecognitionChanged(auto) => {
                 // Hide the manual button while auto-recognition is on.
                 self.recognize_button.set_visible(!auto);
+            }
+            UnknownPeopleInput::MinFaceSizeChanged(min_face_px) => {
+                let min_face_px = min_face_px as f64;
+                if (self.min_face_px - min_face_px).abs() > f64::EPSILON {
+                    self.min_face_px = min_face_px;
+                    sender.input(UnknownPeopleInput::Refresh);
+                }
             }
             UnknownPeopleInput::Adapt(adaptive::Layout::Narrow) => {
                 self.edge_length.set_value(NARROW_EDGE_LENGTH);

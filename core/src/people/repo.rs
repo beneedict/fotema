@@ -44,13 +44,13 @@ pub struct UnnamedEmbedding {
     pub embedding: Vec<f32>,
 }
 
-/// Minimum detected-face size (shorter side, in source-image pixels) for a face
-/// to appear in the "unknown people" grid and be considered for recognition.
-/// Faces smaller than this are too low-resolution to identify reliably and only
-/// add noise (weak embeddings, spurious clusters). Tunable; raise it to be
-/// stricter. Existing faces are only filtered from queries, never deleted, so
-/// lowering it brings them back.
-pub const MIN_FACE_PX: f64 = 24.0;
+/// Default minimum detected-face size (shorter side, in thumbnail pixels) for
+/// a face to appear in the "unknown people" grid and be considered for
+/// recognition. The user can change this in Preferences. Faces smaller than
+/// this are too low-resolution to identify reliably and only add noise (weak
+/// embeddings, spurious clusters). Existing faces are only filtered from
+/// queries, never deleted, so lowering the value brings them back.
+pub const MIN_FACE_PX: f64 = 32.0;
 
 /// The statement that clears the sidecar marker of the picture that holds a
 /// face. The next run of the export task then writes the sidecar of that
@@ -152,7 +152,7 @@ impl Repository {
     /// and ordered so the most frequently occurring unknown person comes first.
     /// Faces without an embedding yet are appended at the end. Powers the
     /// "unknown people" overview.
-    pub fn find_unnamed_faces(&self) -> Result<Vec<model::Face>> {
+    pub fn find_unnamed_faces(&self, min_face_px: f64) -> Result<Vec<model::Face>> {
         let rows: Vec<(model::Face, Option<Vec<f32>>)> = {
             let con = self.con.lock().unwrap();
             let mut stmt = con.prepare(
@@ -168,7 +168,7 @@ impl Repository {
             )?;
 
             let data_dir = self.data_dir_base_path.clone();
-            stmt.query_map([MIN_FACE_PX, MIN_FACE_PX], move |row| {
+            stmt.query_map([min_face_px, min_face_px], move |row| {
                 let face_id = row.get("face_id").map(FaceId::new)?;
                 let thumbnail_path = row
                     .get("face_thumbnail_path")
@@ -623,7 +623,7 @@ impl Repository {
 
     /// Unnamed, non-ignored faces that carry a current (512-dim ArcFace)
     /// embedding, with their detection time. The recognition candidates.
-    pub fn find_unnamed_with_embeddings(&self) -> Result<Vec<UnnamedEmbedding>> {
+    pub fn find_unnamed_with_embeddings(&self, min_face_px: f64) -> Result<Vec<UnnamedEmbedding>> {
         let con = self.con.lock().unwrap();
         let mut stmt = con.prepare(
             "SELECT face_id, detected_at, embedding
@@ -634,7 +634,7 @@ impl Repository {
                AND bounds_height >= ?2
                AND length(embedding) = 2048",
         )?;
-        let rows = stmt.query_map([MIN_FACE_PX, MIN_FACE_PX], |row| {
+        let rows = stmt.query_map([min_face_px, min_face_px], |row| {
             let face_id = row.get("face_id").map(FaceId::new)?;
             let detected_at: DateTime<Utc> = row.get("detected_at")?;
             let bytes: Vec<u8> = row.get("embedding")?;

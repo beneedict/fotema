@@ -173,6 +173,10 @@ pub struct Settings {
     /// named (the manual "find matches" button works regardless).
     pub face_recognition_auto: bool,
 
+    /// Minimum face size (shorter side, thumbnail pixels) shown in Unknown
+    /// People and considered by recognition.
+    pub min_face_px: u32,
+
     /// Sorting for albums.
     /// NOTE: doesn't include folder's album.
     pub album_sort: AlbumSort,
@@ -1533,6 +1537,7 @@ impl App {
             xmp_face_tags: gio_settings.boolean("xmp-face-tags"),
             update_check_enabled: gio_settings.boolean("update-check-enabled"),
             face_recognition_auto: gio_settings.boolean("face-recognition-auto"),
+            min_face_px: gio_settings.int("min-face-px").max(0) as u32,
             face_detection_mode: FaceDetectionMode::from_str(
                 &gio_settings.string("face-detection-mode"),
             )
@@ -1557,6 +1562,7 @@ impl App {
         gio_settings.set_boolean("xmp-face-tags", settings.xmp_face_tags)?;
         gio_settings.set_boolean("update-check-enabled", settings.update_check_enabled)?;
         gio_settings.set_boolean("face-recognition-auto", settings.face_recognition_auto)?;
+        gio_settings.set_int("min-face-px", settings.min_face_px as i32)?;
         gio_settings.set_string("face-detection-mode", settings.face_detection_mode.as_ref())?;
         gio_settings.set_string("face-detection-model", settings.face_detection_model.as_str())?;
         gio_settings.set_string("album-sort", settings.album_sort.as_ref())?;

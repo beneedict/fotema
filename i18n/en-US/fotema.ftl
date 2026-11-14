@@ -342,6 +342,16 @@ prefs-processing-face-detection-model-yunet = YuNet (recommended)
 # BlazeFace face detector option.
 prefs-processing-face-detection-model-blazeface = BlazeFace (legacy)
 
+# Minimum detected face size for Unknown People and recognition.
+prefs-processing-min-face-px = Minimum face size
+  .subtitle = Faces smaller than this are hidden from Unknown People and ignored by recognition.
+
+# Minimum face size options.
+prefs-processing-min-face-px-24 = 24 px
+prefs-processing-min-face-px-32 = 32 px
+prefs-processing-min-face-px-48 = 48 px
+prefs-processing-min-face-px-64 = 64 px
+
 # Motion photo processing enabled or disabled.
 # Attributes:
 #   .subtitle - Description of toggle button action.

@@ -26,6 +26,7 @@ pub struct PreferencesDialog {
     dialog: adw::PreferencesDialog,
     album_sort: adw::ComboRow,
     face_detection_model_row: adw::ComboRow,
+    min_face_px_row: adw::ComboRow,
 
     settings_state: SettingsState,
 
@@ -61,6 +62,8 @@ pub enum PreferencesInput {
     UpdateFaceDetectionMode(FaceDetectionMode),
 
     UpdateFaceDetectionModel(FaceDetectionModel),
+
+    UpdateMinFacePx(u32),
 
     UpdateFaceRecognitionAuto(bool),
 
@@ -192,6 +195,25 @@ impl SimpleAsyncComponent for PreferencesDialog {
                         },
                     },
 
+                    #[local_ref]
+                    min_face_px_row -> adw::ComboRow {
+                        set_title: &fl!("prefs-processing-min-face-px"),
+                        set_subtitle: &fl!("prefs-processing-min-face-px", "subtitle"),
+
+                        #[watch]
+                        set_sensitive: model.is_face_detection_active(),
+
+                        connect_selected_item_notify[sender] => move |row| {
+                            let value = match row.selected() {
+                                0 => 24,
+                                1 => 32,
+                                3 => 64,
+                                _ => 48,
+                            };
+                            let _ = sender.input_sender().send(PreferencesInput::UpdateMinFacePx(value));
+                        },
+                    },
+
                     adw::SwitchRow {
                         set_title: &fl!("prefs-processing-recognition-auto"),
                         set_subtitle: &fl!("prefs-processing-recognition-auto", "subtitle"),
@@ -268,6 +290,15 @@ impl SimpleAsyncComponent for PreferencesDialog {
         ]);
         face_detection_model_row.set_model(Some(&face_detection_models));
 
+        let min_face_px_row = adw::ComboRow::new();
+        let min_face_px_options = gtk::StringList::new(&[
+            &fl!("prefs-processing-min-face-px-24"),
+            &fl!("prefs-processing-min-face-px-32"),
+            &fl!("prefs-processing-min-face-px-48"),
+            &fl!("prefs-processing-min-face-px-64"),
+        ]);
+        min_face_px_row.set_model(Some(&min_face_px_options));
+
         let album_sort_row = adw::ComboRow::new();
         let list = gtk::StringList::new(&[
             &fl!("prefs-albums-chronological-sort", "ascending"),
@@ -282,6 +313,7 @@ impl SimpleAsyncComponent for PreferencesDialog {
             settings: settings_state.read().clone(),
             album_sort: album_sort_row.clone(),
             face_detection_model_row: face_detection_model_row.clone(),
+            min_face_px_row: min_face_px_row.clone(),
         };
 
         let widgets = view_output!();
@@ -313,6 +345,14 @@ impl SimpleAsyncComponent for PreferencesDialog {
                     FaceDetectionModel::BlazeFace => 1,
                 };
                 self.face_detection_model_row.set_selected(model_index);
+
+                let min_face_px_index = match self.settings.min_face_px {
+                    24 => 0,
+                    32 => 1,
+                    64 => 3,
+                    _ => 2,
+                };
+                self.min_face_px_row.set_selected(min_face_px_index);
             }
             PreferencesInput::UpdateShowSelfies(show_selfies) => {
                 info!("Update show selfies: {}", show_selfies);
@@ -358,6 +398,11 @@ impl SimpleAsyncComponent for PreferencesDialog {
                 self.settings.face_detection_model = model;
                 *self.settings_state.write() = self.settings.clone();
                 let _ = sender.output(PreferencesOutput::FaceDetectionModelChanged);
+            }
+            PreferencesInput::UpdateMinFacePx(min_face_px) => {
+                info!("Update minimum face size: {} px", min_face_px);
+                self.settings.min_face_px = min_face_px;
+                *self.settings_state.write() = self.settings.clone();
             }
             PreferencesInput::Sort(mode) => {
                 info!("Update album sort: {:?}", mode);
