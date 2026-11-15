@@ -16,16 +16,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::executor::block_on;
 use tracing::{error, info};
 
-use fotema_core::machine_learning::face_extractor::{
-    FaceExtractor, FaceExtractorBuilder,
-};
+use fotema_core::machine_learning::face_extractor::{FaceExtractor, FaceExtractorBuilder};
 use fotema_core::people;
 use fotema_core::people::FaceDetectionCandidate;
 use fotema_core::photo;
 use fotema_core::photo::PictureId;
 use fotema_core::thumbnailify::Thumbnailer;
 
-use crate::app::SettingsState;
 use crate::app::components::progress_monitor::{ProgressMonitor, ProgressMonitorInput, TaskName};
 use deadpool::managed;
 
@@ -79,15 +76,10 @@ pub struct PhotoDetectFacesTask {
 
     /// Base directory for storing photo faces
     faces_base_dir: PathBuf,
-    /// Cache directory for the YuNet model.
-    cache_dir: PathBuf,
     thumbnailer: Thumbnailer,
 
     photo_repo: photo::Repository,
     people_repo: people::Repository,
-
-    /// Read at the start of each scan so detector changes apply to the next run.
-    settings_state: SettingsState,
 
     progress_monitor: Arc<Reducer<ProgressMonitor>>,
 }
@@ -104,10 +96,9 @@ impl PhotoDetectFacesTask {
     }
 
     fn detect_for_all(&self, sender: ComponentSender<Self>) -> Result<()> {
-        let model = self.settings_state.read().face_detection_model;
         let unprocessed: Vec<FaceDetectionCandidate> = self
             .photo_repo
-            .find_face_detection_candidates(model.detector_name())?
+            .find_face_detection_candidates("blazeface")?
             .into_iter()
             .filter(|candidate| candidate.path.sandbox_path.exists())
             .collect();
@@ -148,13 +139,8 @@ impl PhotoDetectFacesTask {
         // We must do this before using the object pool and parallel processing, otherwise
         // multiple threads will try to download the same model.
         // FIXME add a method to the face detection library to download models.
-        let model = self.settings_state.read().face_detection_model;
-        let face_extractor_builder = FaceExtractorBuilder::new(
-            &self.faces_base_dir,
-            &self.cache_dir,
-            self.thumbnailer.clone(),
-            model,
-        )?;
+        let face_extractor_builder =
+            FaceExtractorBuilder::new(&self.faces_base_dir, self.thumbnailer.clone())?;
         let _ = face_extractor_builder.build();
 
         let detector_pool_manager = FaceDetectorPoolManager {
@@ -197,7 +183,7 @@ impl PhotoDetectFacesTask {
                     repo.clone().replace_face_scans(
                         &candidate.picture_id,
                         &faces,
-                        model.detector_name(),
+                        "blazeface",
                         &old_faces,
                     )
                 });
@@ -234,34 +220,21 @@ impl Worker for PhotoDetectFacesTask {
         Thumbnailer,
         photo::Repository,
         people::Repository,
-        PathBuf,
-        SettingsState,
         Arc<Reducer<ProgressMonitor>>,
     );
     type Input = PhotoDetectFacesTaskInput;
     type Output = PhotoDetectFacesTaskOutput;
 
     fn init(
-        (
-            stop,
-            faces_base_dir,
-            thumbnailer,
-            photo_repo,
-            people_repo,
-            cache_dir,
-            settings_state,
-            progress_monitor,
-        ): Self::Init,
+        (stop, faces_base_dir, thumbnailer, photo_repo, people_repo, progress_monitor): Self::Init,
         _sender: ComponentSender<Self>,
     ) -> Self {
         PhotoDetectFacesTask {
             stop,
             faces_base_dir,
-            cache_dir,
             thumbnailer,
             photo_repo,
             people_repo,
-            settings_state,
             progress_monitor,
         }
     }

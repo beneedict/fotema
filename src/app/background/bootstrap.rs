@@ -747,8 +747,6 @@ impl Bootstrap {
                 thumbnailer.clone(),
                 photo_repo.clone(),
                 people_repo.clone(),
-                cache_dir.clone(),
-                self.settings_state.clone(),
                 self.progress_monitor.clone(),
             ))
             .forward(sender.input_sender(), |msg| match msg {

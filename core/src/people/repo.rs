@@ -1816,7 +1816,7 @@ mod tests {
                 (16.0, 20.0),
                 (14.0, 20.0),
             ]),
-            "yunet".into(),
+            "blazeface".into(),
         )
     }
 
@@ -1835,7 +1835,7 @@ mod tests {
                 width: 20.0,
                 height: 20.0,
             })],
-            "yunet",
+            "blazeface",
             &old_faces,
         )
         .unwrap();
@@ -1865,7 +1865,7 @@ mod tests {
         assert!(rows[0].1);
         assert!(rows[0].2);
         assert!(!rows[0].3);
-        assert_eq!(rows[0].4, "yunet");
+        assert_eq!(rows[0].4, "blazeface");
     }
 
     #[test]
@@ -1881,7 +1881,7 @@ mod tests {
                 width: 40.0,
                 height: 40.0,
             })],
-            "yunet",
+            "blazeface",
             &old_faces,
         )
         .unwrap();

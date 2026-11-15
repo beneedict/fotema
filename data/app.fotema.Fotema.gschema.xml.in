@@ -22,10 +22,6 @@
       <default>'Off'</default>
       <summary>Enable face detection and person recognition. 'Off', 'Mobile', 'Desktop'.</summary>
     </key>
-    <key name="face-detection-model" type="s">
-      <default>'YuNet'</default>
-      <summary>Face detector. 'YuNet' or 'BlazeFace'.</summary>
-    </key>
     <key name="min-face-px" type="i">
       <default>32</default>
       <summary>Minimum face size (shorter side, thumbnail pixels) for Unknown People and recognition.</summary>

@@ -10,7 +10,6 @@ use crate::thumbnailify::{ThumbnailSize, Thumbnailer};
 use anyhow::*;
 
 use super::nms::Nms;
-use super::yunet::YuNetDetector;
 
 use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
@@ -135,56 +134,15 @@ pub struct FaceExtractor {
     detectors: Vec<(Box<dyn rust_faces::FaceDetector>, String)>,
 }
 
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub enum FaceDetectionModel {
-    /// YuNet via OpenCV. Fast and high recall.
-    #[default]
-    YuNet,
-    /// The previous BlazeFace detector.
-    BlazeFace,
-}
-
-impl FaceDetectionModel {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::YuNet => "YuNet",
-            Self::BlazeFace => "BlazeFace",
-        }
-    }
-
-    pub fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "YuNet" => Some(Self::YuNet),
-            "BlazeFace" => Some(Self::BlazeFace),
-            _ => None,
-        }
-    }
-
-    /// Value stored in `pictures_face_scans.detector`.
-    pub fn detector_name(&self) -> &'static str {
-        match self {
-            Self::YuNet => "yunet",
-            Self::BlazeFace => "blazeface",
-        }
-    }
-}
-
 pub struct FaceExtractorBuilder {
     faces_base_path: PathBuf,
     thumbnail_base_path: PathBuf,
     thumbnailer: Thumbnailer,
-    cache_dir: PathBuf,
-    model: FaceDetectionModel,
     env: Environment,
 }
 
 impl FaceExtractorBuilder {
-    pub fn new(
-        base_path: &Path,
-        cache_dir: &Path,
-        thumbnailer: Thumbnailer,
-        model: FaceDetectionModel,
-    ) -> Result<FaceExtractorBuilder> {
+    pub fn new(base_path: &Path, thumbnailer: Thumbnailer) -> Result<FaceExtractorBuilder> {
         let faces_base_path = PathBuf::from(base_path).join("faces");
         let _ = std::fs::create_dir_all(&faces_base_path)?;
 
@@ -200,8 +158,6 @@ impl FaceExtractorBuilder {
             faces_base_path,
             thumbnail_base_path,
             thumbnailer,
-            cache_dir: cache_dir.to_path_buf(),
-            model,
             env,
         })
     }
@@ -209,23 +165,19 @@ impl FaceExtractorBuilder {
     pub fn build(&self) -> Result<FaceExtractor> {
         let mut detectors: Vec<(Box<dyn rust_faces::FaceDetector>, String)> = vec![];
 
-        match self.model {
-            FaceDetectionModel::YuNet => {
-                let yunet = YuNetDetector::new(&self.cache_dir)?;
-                detectors.push((Box::new(yunet), "yunet".into()));
-            }
-            FaceDetectionModel::BlazeFace => {
-                let bz_params_default = BlazeFaceParams::default();
+        let bz_params_default = BlazeFaceParams::default();
 
-                let blaze_face_default = FaceDetectorBuilder::new(FaceDetection::BlazeFace640(
-                    bz_params_default.clone(),
-                ))
+        let blaze_face_default =
+            FaceDetectorBuilder::new(FaceDetection::BlazeFace640(bz_params_default.clone()))
                 .download()
                 .build(&self.env)?;
 
-                detectors.push((blaze_face_default, "blaze_face_640_default".into()));
-            }
-        }
+        detectors.push((blaze_face_default, "blaze_face_640_default".into()));
+
+        // MTCNN intentionally not used: running it as a second detector on every
+        // photo roughly doubled face-detection time (its image-pyramid cascade is
+        // expensive on real photos: ~1.2s/photo measured). BlazeFace alone is
+        // fast and sufficient. Re-add here if higher recall is needed.
 
         Ok(FaceExtractor {
             faces_base_path: self.faces_base_path.clone(),
