@@ -166,6 +166,10 @@ pub struct Settings {
     /// Enable or disable face detection.
     pub face_detection_mode: FaceDetectionMode,
 
+    /// Run MTCNN as a second detector for higher recall. When off, only
+    /// BlazeFace runs.
+    pub face_detection_mtcnn: bool,
+
     /// Automatically re-run person recognition in the background after a face is
     /// named (the manual "find matches" button works regardless).
     pub face_recognition_auto: bool,
@@ -1546,6 +1550,7 @@ impl App {
                 &gio_settings.string("face-detection-mode"),
             )
             .unwrap_or(FaceDetectionMode::Off),
+            face_detection_mtcnn: gio_settings.boolean("face-detection-mtcnn"),
             album_sort: AlbumSort::from_str(&gio_settings.string("album-sort"))
                 .unwrap_or(AlbumSort::Ascending),
             is_onboarding_complete: gio_settings.boolean("onboarding-complete"),
@@ -1565,6 +1570,7 @@ impl App {
         gio_settings.set_int("min-face-px", settings.min_face_px as i32)?;
         gio_settings.set_string("preview-format", settings.preview_format.as_str())?;
         gio_settings.set_string("face-detection-mode", settings.face_detection_mode.as_ref())?;
+        gio_settings.set_boolean("face-detection-mtcnn", settings.face_detection_mtcnn)?;
         gio_settings.set_string("album-sort", settings.album_sort.as_ref())?;
         gio_settings.set_boolean("onboarding-complete", settings.is_onboarding_complete)?;
         gio_settings.set_string(

@@ -123,11 +123,16 @@ pub struct FaceExtractorBuilder {
     faces_base_path: PathBuf,
     thumbnail_base_path: PathBuf,
     thumbnailer: Thumbnailer,
+    use_mtcnn: bool,
     env: Environment,
 }
 
 impl FaceExtractorBuilder {
-    pub fn new(base_path: &Path, thumbnailer: Thumbnailer) -> Result<FaceExtractorBuilder> {
+    pub fn new(
+        base_path: &Path,
+        thumbnailer: Thumbnailer,
+        use_mtcnn: bool,
+    ) -> Result<FaceExtractorBuilder> {
         let faces_base_path = PathBuf::from(base_path).join("faces");
         let _ = std::fs::create_dir_all(&faces_base_path)?;
 
@@ -143,6 +148,7 @@ impl FaceExtractorBuilder {
             faces_base_path,
             thumbnail_base_path,
             thumbnailer,
+            use_mtcnn,
             env,
         })
     }
@@ -159,10 +165,16 @@ impl FaceExtractorBuilder {
 
         detectors.push((blaze_face_default, "blaze_face_640_default".into()));
 
-        // MTCNN intentionally not used: running it as a second detector on every
-        // photo roughly doubled face-detection time (its image-pyramid cascade is
-        // expensive on real photos: ~1.2s/photo measured). BlazeFace alone is
-        // fast and sufficient. Re-add here if higher recall is needed.
+        if self.use_mtcnn {
+            // MTCNN is slower than BlazeFace (image-pyramid cascade) but adds
+            // useful recall, especially for small/background faces and groups.
+            let mtcnn =
+                FaceDetectorBuilder::new(FaceDetection::MtCnn(rust_faces::MtCnnParams::default()))
+                    .download()
+                    .build(&self.env)?;
+
+            detectors.push((mtcnn, "mtcnn".into()));
+        }
 
         Ok(FaceExtractor {
             faces_base_path: self.faces_base_path.clone(),

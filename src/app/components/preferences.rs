@@ -61,6 +61,8 @@ pub enum PreferencesInput {
 
     UpdateFaceDetectionMode(FaceDetectionMode),
 
+    UpdateFaceDetectionMtcnn(bool),
+
     UpdateMinFacePx(u32),
 
     UpdatePreviewFormat(ThumbnailFormat),
@@ -171,6 +173,21 @@ impl SimpleAsyncComponent for PreferencesDialog {
                                 FaceDetectionMode::Off
                             };
                             let _ = sender.input_sender().send(PreferencesInput::UpdateFaceDetectionMode(mode));
+                        },
+                    },
+
+                    adw::SwitchRow {
+                        set_title: &fl!("prefs-processing-face-detection-mtcnn"),
+                        set_subtitle: &fl!("prefs-processing-face-detection-mtcnn", "subtitle"),
+
+                        #[watch]
+                        set_active: model.settings.face_detection_mtcnn,
+
+                        #[watch]
+                        set_sensitive: model.is_face_detection_active(),
+
+                        connect_active_notify[sender] => move |switch| {
+                            let _ = sender.input_sender().send(PreferencesInput::UpdateFaceDetectionMtcnn(switch.is_active()));
                         },
                     },
 
@@ -386,6 +403,14 @@ impl SimpleAsyncComponent for PreferencesDialog {
                 if mode == FaceDetectionMode::On {
                     let _ = sender.output(PreferencesOutput::EnableFaceDetection);
                 }
+            }
+            PreferencesInput::UpdateFaceDetectionMtcnn(enable) => {
+                info!("Update MTCNN face detection: {:?}", enable);
+                self.settings.face_detection_mtcnn = enable;
+                *self.settings_state.write() = self.settings.clone();
+                // The detector marker changes, so queue a scan. Pictures scanned
+                // with the other detector become candidates.
+                let _ = sender.output(PreferencesOutput::EnableFaceDetection);
             }
             PreferencesInput::UpdateMinFacePx(min_face_px) => {
                 info!("Update minimum face size: {} px", min_face_px);

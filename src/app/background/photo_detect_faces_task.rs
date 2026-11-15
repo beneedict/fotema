@@ -23,6 +23,7 @@ use fotema_core::photo;
 use fotema_core::photo::PictureId;
 use fotema_core::thumbnailify::Thumbnailer;
 
+use crate::app::SettingsState;
 use crate::app::components::progress_monitor::{ProgressMonitor, ProgressMonitorInput, TaskName};
 use deadpool::managed;
 
@@ -81,6 +82,10 @@ pub struct PhotoDetectFacesTask {
     photo_repo: photo::Repository,
     people_repo: people::Repository,
 
+    /// Read at the start of each scan so the MTCNN preference applies to the
+    /// next run.
+    settings_state: SettingsState,
+
     progress_monitor: Arc<Reducer<ProgressMonitor>>,
 }
 
@@ -96,9 +101,14 @@ impl PhotoDetectFacesTask {
     }
 
     fn detect_for_all(&self, sender: ComponentSender<Self>) -> Result<()> {
+        let detector_name = if self.settings_state.read().face_detection_mtcnn {
+            "blazeface+mtcnn"
+        } else {
+            "blazeface"
+        };
         let unprocessed: Vec<FaceDetectionCandidate> = self
             .photo_repo
-            .find_face_detection_candidates("blazeface")?
+            .find_face_detection_candidates(detector_name)?
             .into_iter()
             .filter(|candidate| candidate.path.sandbox_path.exists())
             .collect();
@@ -139,8 +149,17 @@ impl PhotoDetectFacesTask {
         // We must do this before using the object pool and parallel processing, otherwise
         // multiple threads will try to download the same model.
         // FIXME add a method to the face detection library to download models.
-        let face_extractor_builder =
-            FaceExtractorBuilder::new(&self.faces_base_dir, self.thumbnailer.clone())?;
+        let use_mtcnn = self.settings_state.read().face_detection_mtcnn;
+        let detector_name = if use_mtcnn {
+            "blazeface+mtcnn"
+        } else {
+            "blazeface"
+        };
+        let face_extractor_builder = FaceExtractorBuilder::new(
+            &self.faces_base_dir,
+            self.thumbnailer.clone(),
+            use_mtcnn,
+        )?;
         let _ = face_extractor_builder.build();
 
         let detector_pool_manager = FaceDetectorPoolManager {
@@ -183,7 +202,7 @@ impl PhotoDetectFacesTask {
                     repo.clone().replace_face_scans(
                         &candidate.picture_id,
                         &faces,
-                        "blazeface",
+                        detector_name,
                         &old_faces,
                     )
                 });
@@ -220,13 +239,22 @@ impl Worker for PhotoDetectFacesTask {
         Thumbnailer,
         photo::Repository,
         people::Repository,
+        SettingsState,
         Arc<Reducer<ProgressMonitor>>,
     );
     type Input = PhotoDetectFacesTaskInput;
     type Output = PhotoDetectFacesTaskOutput;
 
     fn init(
-        (stop, faces_base_dir, thumbnailer, photo_repo, people_repo, progress_monitor): Self::Init,
+        (
+            stop,
+            faces_base_dir,
+            thumbnailer,
+            photo_repo,
+            people_repo,
+            settings_state,
+            progress_monitor,
+        ): Self::Init,
         _sender: ComponentSender<Self>,
     ) -> Self {
         PhotoDetectFacesTask {
@@ -235,6 +263,7 @@ impl Worker for PhotoDetectFacesTask {
             thumbnailer,
             photo_repo,
             people_repo,
+            settings_state,
             progress_monitor,
         }
     }
