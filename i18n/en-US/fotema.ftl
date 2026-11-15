@@ -332,9 +332,9 @@ prefs-processing-section = Photo and video processing
 prefs-processing-face-detection = Face detection
   .subtitle = Detect faces and recognize people you've named. This is a time consuming process.
 
-# Enable or disable MTCNN as a second face detector.
-prefs-processing-face-detection-mtcnn = MTCNN face detection
-  .subtitle = Also run MTCNN. Finds more faces, especially in group photos, but scans slower. Turn off for BlazeFace-only detection.
+# Idle-only BlazeFace+MTCNN fallback for pictures where YuNet found no face.
+prefs-processing-face-detection-fallback = BlazeFace + MTCNN fallback (idle only)
+  .subtitle = YuNet always runs first. When the computer is idle, BlazeFace and MTCNN re-check photos where YuNet found no faces. A fallback detection is kept only when both detectors agree, which filters many false positives. Animal faces can still pass this check.
 
 
 # Minimum detected face size for Unknown People and recognition.

@@ -21,6 +21,7 @@ glycin = { version = "4.0.5", features = ["gdk4"] }
 h3o = "0.11.1"
 image = "0.25.10"
 kamadak-exif = "0.6.2"
+ndarray = "0.17.2"
 rayon = "1.11.0"
 refinery = { version = "0.10.0", features = ["rusqlite"] }
 rusqlite = { version = "0.40.2", features = ["bundled", "chrono"] }

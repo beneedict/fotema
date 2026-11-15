@@ -22,9 +22,9 @@
       <default>'Off'</default>
       <summary>Enable face detection and person recognition. 'Off', 'Mobile', 'Desktop'.</summary>
     </key>
-    <key name="face-detection-mtcnn" type="b">
+    <key name="face-detection-fallback" type="b">
       <default>true</default>
-      <summary>Run MTCNN as a second face detector for higher recall. When off, only BlazeFace runs.</summary>
+      <summary>Run BlazeFace and MTCNN as an idle-only fallback for photos where YuNet found no faces. Only detections both fallback detectors agree on are kept.</summary>
     </key>
     <key name="min-face-px" type="i">
       <default>32</default>

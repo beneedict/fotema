@@ -10,16 +10,17 @@ use crate::thumbnailify::{ThumbnailSize, Thumbnailer};
 use anyhow::*;
 
 use super::nms::Nms;
+use super::yunet::RotatingYuNetDetector;
 
 use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
 
+use ndarray::ArrayViewD;
 use rust_faces::{
     BlazeFaceParams, Face as DetectedFace, FaceDetection, FaceDetectorBuilder, ToArray3,
 };
 
 use image::DynamicImage;
-use ort::environment::Environment;
 use tracing::{debug, error, info};
 
 /// Save a face crop in the selected preview format (JPEG by default, PNG when
@@ -110,11 +111,23 @@ impl Face {
     }
 }
 
+/// Detector configuration for one face-extraction pass.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FaceExtractorMode {
+    /// Rotating YuNet. Runs on every new photo and is the primary detector.
+    YuNetPrimary,
+    /// BlazeFace + MTCNN agreement fallback for photos where YuNet found no
+    /// faces. Only run when the machine is idle.
+    BlazeFaceMtcnnFallback,
+}
+
 pub struct FaceExtractor {
     faces_base_path: PathBuf,
     thumbnail_base_path: PathBuf,
 
     thumbnailer: Thumbnailer,
+
+    mode: FaceExtractorMode,
 
     detectors: Vec<(Box<dyn rust_faces::FaceDetector>, String)>,
 }
@@ -123,15 +136,16 @@ pub struct FaceExtractorBuilder {
     faces_base_path: PathBuf,
     thumbnail_base_path: PathBuf,
     thumbnailer: Thumbnailer,
-    use_mtcnn: bool,
-    env: Environment,
+    cache_dir: PathBuf,
+    mode: FaceExtractorMode,
 }
 
 impl FaceExtractorBuilder {
     pub fn new(
         base_path: &Path,
         thumbnailer: Thumbnailer,
-        use_mtcnn: bool,
+        cache_dir: &Path,
+        mode: FaceExtractorMode,
     ) -> Result<FaceExtractorBuilder> {
         let faces_base_path = PathBuf::from(base_path).join("faces");
         let _ = std::fs::create_dir_all(&faces_base_path)?;
@@ -141,45 +155,55 @@ impl FaceExtractorBuilder {
             .join("small");
         let _ = std::fs::create_dir_all(&thumbnail_base_path)?;
 
-        // One environment for the whole process; CLIP uses the same one.
-        let env = ort_env::shared_environment()?.clone();
-
         Ok(FaceExtractorBuilder {
             faces_base_path,
             thumbnail_base_path,
             thumbnailer,
-            use_mtcnn,
-            env,
+            cache_dir: PathBuf::from(cache_dir),
+            mode,
         })
     }
 
     pub fn build(&self) -> Result<FaceExtractor> {
         let mut detectors: Vec<(Box<dyn rust_faces::FaceDetector>, String)> = vec![];
 
-        let bz_params_default = BlazeFaceParams::default();
+        match self.mode {
+            FaceExtractorMode::YuNetPrimary => {
+                // YuNet needs no ONNX Runtime environment; it runs through
+                // OpenCV and its model lives in the cache directory.
+                let yunet = RotatingYuNetDetector::new(&self.cache_dir)?;
+                detectors.push((Box::new(yunet), "yunet".into()));
+            }
+            FaceExtractorMode::BlazeFaceMtcnnFallback => {
+                // Both fallback detectors use ONNX Runtime. The environment is
+                // shared with CLIP and face recognition.
+                let env = ort_env::shared_environment()?;
 
-        let blaze_face_default =
-            FaceDetectorBuilder::new(FaceDetection::BlazeFace640(bz_params_default.clone()))
+                let blaze_face_default = FaceDetectorBuilder::new(FaceDetection::BlazeFace640(
+                    BlazeFaceParams::default(),
+                ))
                 .download()
-                .build(&self.env)?;
+                .build(env)?;
+                detectors.push((blaze_face_default, "blaze_face_640_default".into()));
 
-        detectors.push((blaze_face_default, "blaze_face_640_default".into()));
-
-        if self.use_mtcnn {
-            // MTCNN is slower than BlazeFace (image-pyramid cascade) but adds
-            // useful recall, especially for small/background faces and groups.
-            let mtcnn =
-                FaceDetectorBuilder::new(FaceDetection::MtCnn(rust_faces::MtCnnParams::default()))
-                    .download()
-                    .build(&self.env)?;
-
-            detectors.push((mtcnn, "mtcnn".into()));
+                // MTCNN is slower than BlazeFace (image-pyramid cascade) but
+                // finds small/background faces. It only runs as part of the
+                // idle fallback and only detections both detectors agree on
+                // are kept.
+                let mtcnn = FaceDetectorBuilder::new(FaceDetection::MtCnn(
+                    rust_faces::MtCnnParams::default(),
+                ))
+                .download()
+                .build(env)?;
+                detectors.push((mtcnn, "mtcnn".into()));
+            }
         }
 
         Ok(FaceExtractor {
             faces_base_path: self.faces_base_path.clone(),
             thumbnail_base_path: self.thumbnail_base_path.clone(),
             thumbnailer: self.thumbnailer.clone(),
+            mode: self.mode,
             detectors,
         })
     }
@@ -200,19 +224,12 @@ impl FaceExtractor {
 
         let image = original_image.clone().into_rgb8().into_array3();
 
-        let mut faces: Vec<(DetectedFace, String)> = vec![];
-
-        for i in 0..(self.detectors.len()) {
-            let (ref mut detector, ref name) = self.detectors[i];
-            let result = detector.detect(image.view().into_dyn());
-            if let Ok(detected_faces) = result {
-                for f in detected_faces {
-                    faces.push((f, name.to_string()));
-                }
-            } else {
-                error!("Failed extracting faces with {name}: {:?}", result);
+        let faces: Vec<(DetectedFace, String)> = match self.mode {
+            FaceExtractorMode::YuNetPrimary => self.detect_with_all(image.view().into_dyn()),
+            FaceExtractorMode::BlazeFaceMtcnnFallback => {
+                self.detect_fallback_agreement(image.view().into_dyn())
             }
-        }
+        };
 
         // Use "non-maxima suppression" to remove duplicate matches.
         let nms = Nms::default();
@@ -336,6 +353,114 @@ impl FaceExtractor {
         Ok(faces)
     }
 
+    /// Run every configured detector and merge the results. Used by the YuNet
+    /// primary pass (a single detector).
+    fn detect_with_all(&mut self, image: ArrayViewD<u8>) -> Vec<(DetectedFace, String)> {
+        let mut faces = vec![];
+        for (detector, name) in self.detectors.iter_mut() {
+            match detector.detect(image.clone()) {
+                Ok(detected) => {
+                    faces.extend(detected.into_iter().map(|f| (f, name.clone())));
+                }
+                Err(e) => error!("Failed extracting faces with {name}: {e:?}"),
+            }
+        }
+        faces
+    }
+
+    /// Run BlazeFace and MTCNN and keep only faces both detectors found. The
+    /// agreement requirement is the false-positive cross-check for the
+    /// fallback pass: a pattern, hand, or other single-detector artefact is
+    /// dropped, while a real face is normally found by both models.
+    ///
+    /// This is not a species classifier. Both detectors also fire on some dog
+    /// and cat faces, so an animal face can pass the agreement check.
+    fn detect_fallback_agreement(&mut self, image: ArrayViewD<u8>) -> Vec<(DetectedFace, String)> {
+        let mut per_detector: Vec<Vec<DetectedFace>> = Vec::with_capacity(self.detectors.len());
+
+        for (detector, name) in self.detectors.iter_mut() {
+            match detector.detect(image.clone()) {
+                Ok(faces) => per_detector.push(faces),
+                Err(e) => {
+                    error!("Failed extracting fallback faces with {name}: {e:?}");
+                    per_detector.push(Vec::new());
+                }
+            }
+        }
+
+        let (Some(blaze), Some(mtcnn)) = (per_detector.first(), per_detector.get(1)) else {
+            return Vec::new();
+        };
+
+        Self::agree(blaze, mtcnn)
+            .into_iter()
+            .map(|f| (f, "blazeface+mtcnn".into()))
+            .collect()
+    }
+
+    /// Greedy one-to-one matching between two detector results. A pair is
+    /// accepted when the boxes overlap sufficiently or their centres are very
+    /// close (the models produce slightly different box sizes). The match with
+    /// the strongest score wins; the box with the higher confidence is kept.
+    fn agree(blaze: &[DetectedFace], mtcnn: &[DetectedFace]) -> Vec<DetectedFace> {
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        for (i, a) in blaze.iter().enumerate() {
+            for (j, b) in mtcnn.iter().enumerate() {
+                let score = Self::agreement_score(&a.rect, &b.rect);
+                if score > 0.0 {
+                    pairs.push((score, i, j));
+                }
+            }
+        }
+
+        pairs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut used_blaze = vec![false; blaze.len()];
+        let mut used_mtcnn = vec![false; mtcnn.len()];
+        let mut agreed = Vec::new();
+
+        for (_, i, j) in pairs {
+            if used_blaze[i] || used_mtcnn[j] {
+                continue;
+            }
+            used_blaze[i] = true;
+            used_mtcnn[j] = true;
+
+            agreed.push(if blaze[i].confidence >= mtcnn[j].confidence {
+                blaze[i].clone()
+            } else {
+                mtcnn[j].clone()
+            });
+        }
+
+        agreed
+    }
+
+    fn agreement_score(a: &rust_faces::Rect, b: &rust_faces::Rect) -> f32 {
+        const MIN_IOU: f32 = 0.3;
+        const MAX_CENTRE_DISTANCE: f32 = 0.5;
+
+        let iou = a.iou(b);
+        if iou >= MIN_IOU {
+            return iou;
+        }
+
+        let ax = a.x + a.width / 2.0;
+        let ay = a.y + a.height / 2.0;
+        let bx = b.x + b.width / 2.0;
+        let by = b.y + b.height / 2.0;
+        let distance = ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt();
+        let scale = a.width.min(a.height).min(b.width).min(b.height);
+
+        if scale > 0.0 && distance <= scale * MAX_CENTRE_DISTANCE {
+            // Close centres, slightly different box sizes. Rank below a real
+            // box overlap so the strongest IoU pair wins.
+            MIN_IOU - 0.01
+        } else {
+            0.0
+        }
+    }
+
     /// Computes the centre of a face.
     fn centre(f: &DetectedFace) -> (f32, f32) {
         if let Some((right_eye, left_eye)) = f
@@ -370,6 +495,37 @@ impl FaceExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn face(x: f32, y: f32, width: f32, height: f32, confidence: f32) -> DetectedFace {
+        DetectedFace {
+            rect: rust_faces::Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            confidence,
+            landmarks: None,
+        }
+    }
+
+    #[test]
+    fn agreement_keeps_faces_found_by_both_detectors() {
+        let blaze = vec![face(10.0, 10.0, 50.0, 50.0, 0.9)];
+        let mtcnn = vec![face(12.0, 11.0, 48.0, 49.0, 0.8)];
+
+        let agreed = FaceExtractor::agree(&blaze, &mtcnn);
+        assert_eq!(agreed.len(), 1);
+        assert_eq!(agreed[0].confidence, 0.9);
+    }
+
+    #[test]
+    fn agreement_drops_single_detector_faces() {
+        let blaze = vec![face(10.0, 10.0, 50.0, 50.0, 0.9)];
+        let mtcnn = vec![face(200.0, 200.0, 50.0, 50.0, 0.8)];
+
+        assert!(FaceExtractor::agree(&blaze, &mtcnn).is_empty());
+    }
 
     #[test]
     fn test_find_faces() {

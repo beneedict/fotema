@@ -61,7 +61,7 @@ pub enum PreferencesInput {
 
     UpdateFaceDetectionMode(FaceDetectionMode),
 
-    UpdateFaceDetectionMtcnn(bool),
+    UpdateFaceDetectionFallback(bool),
 
     UpdateMinFacePx(u32),
 
@@ -177,17 +177,17 @@ impl SimpleAsyncComponent for PreferencesDialog {
                     },
 
                     adw::SwitchRow {
-                        set_title: &fl!("prefs-processing-face-detection-mtcnn"),
-                        set_subtitle: &fl!("prefs-processing-face-detection-mtcnn", "subtitle"),
+                        set_title: &fl!("prefs-processing-face-detection-fallback"),
+                        set_subtitle: &fl!("prefs-processing-face-detection-fallback", "subtitle"),
 
                         #[watch]
-                        set_active: model.settings.face_detection_mtcnn,
+                        set_active: model.settings.face_detection_fallback,
 
                         #[watch]
                         set_sensitive: model.is_face_detection_active(),
 
                         connect_active_notify[sender] => move |switch| {
-                            let _ = sender.input_sender().send(PreferencesInput::UpdateFaceDetectionMtcnn(switch.is_active()));
+                            let _ = sender.input_sender().send(PreferencesInput::UpdateFaceDetectionFallback(switch.is_active()));
                         },
                     },
 
@@ -404,13 +404,16 @@ impl SimpleAsyncComponent for PreferencesDialog {
                     let _ = sender.output(PreferencesOutput::EnableFaceDetection);
                 }
             }
-            PreferencesInput::UpdateFaceDetectionMtcnn(enable) => {
-                info!("Update MTCNN face detection: {:?}", enable);
-                self.settings.face_detection_mtcnn = enable;
+            PreferencesInput::UpdateFaceDetectionFallback(enable) => {
+                info!("Update BlazeFace+MTCNN fallback: {:?}", enable);
+                self.settings.face_detection_fallback = enable;
                 *self.settings_state.write() = self.settings.clone();
-                // The detector marker changes, so queue a scan. Pictures scanned
-                // with the other detector become candidates.
-                let _ = sender.output(PreferencesOutput::EnableFaceDetection);
+                // Enabling queues a scan. The primary YuNet pass finds no new
+                // work, so only the idle fallback pass runs. Disabling keeps
+                // already-detected fallback faces and stops future passes.
+                if enable {
+                    let _ = sender.output(PreferencesOutput::EnableFaceDetection);
+                }
             }
             PreferencesInput::UpdateMinFacePx(min_face_px) => {
                 info!("Update minimum face size: {} px", min_face_px);

@@ -783,10 +783,10 @@ impl Repository {
         std::result::Result::Ok(face)
     }
 
-    /// Gets all pictures that haven't been scanned for faces.
-    /// This method is not on the people repo because I don't what that repo
-    /// to need a pic_base_dir.
-    /// FIXME move to people repo
+    /// Pictures that need a face-detection scan for `detector`. A scan whose
+    /// detector name starts with `detector` counts as done, so a
+    /// `yunet+fallback` scan satisfies a `yunet` query. Without this, every
+    /// fallback-scanned picture would be queued for another YuNet pass.
     pub fn find_face_detection_candidates(
         &self,
         detector: &str,
@@ -807,16 +807,85 @@ impl Repository {
                 LEFT OUTER JOIN pictures_face_scans USING (picture_id)
                 WHERE (
                     pictures_face_scans.picture_id IS NULL
-                    OR pictures_face_scans.detector != ?1
+                    OR (
+                        pictures_face_scans.detector != ?1
+                        AND pictures_face_scans.detector NOT LIKE ?2
+                    )
                 )
                 AND COALESCE(pictures.is_broken, FALSE) IS FALSE
                 ORDER BY ordering_ts DESC",
         )?;
 
         let result = stmt
-            .query_map([detector], |row| self.to_face_detection_candidate(row))?
+            .query_map(params![detector, format!("{detector}+%")], |row| {
+                self.to_face_detection_candidate(row)
+            })?
             .flatten()
             .collect();
+
+        Ok(result)
+    }
+
+    /// Pictures that YuNet scanned without finding a face. The optional
+    /// BlazeFace+MTCNN fallback pass re-checks these when the machine is idle.
+    ///
+    /// A fallback scan changes the detector to `yunet+fallback`, so a picture
+    /// is re-checked at most once (until it is scanned by a new primary
+    /// detector).
+    pub fn find_face_detection_fallback_candidates(&self) -> Result<Vec<FaceDetectionCandidate>> {
+        let con = self.con.lock().unwrap();
+        let mut stmt = con.prepare(
+            "SELECT
+                    pictures.picture_id,
+                    pictures.picture_path_b64,
+                    COALESCE(
+                        pictures.exif_created_ts,
+                        pictures.exif_modified_ts,
+                        pictures.fs_created_ts,
+                        pictures.fs_modified_ts,
+                        pictures.insert_ts
+                    ) AS ordering_ts
+                FROM pictures
+                INNER JOIN pictures_face_scans USING (picture_id)
+                WHERE pictures_face_scans.detector = 'yunet'
+                AND pictures_face_scans.face_count = 0
+                AND COALESCE(pictures.is_broken, FALSE) IS FALSE
+                ORDER BY ordering_ts DESC",
+        )?;
+
+        let result = stmt
+            .query_map([], |row| self.to_face_detection_candidate(row))?
+            .flatten()
+            .collect();
+
+        Ok(result)
+    }
+
+    /// The BlazeFace+MTCNN fallback candidate for one picture, if YuNet
+    /// scanned it without finding a face.
+    pub fn get_face_detection_fallback_candidate(
+        &self,
+        picture_id: &PictureId,
+    ) -> Result<Option<FaceDetectionCandidate>> {
+        let con = self.con.lock().unwrap();
+        let mut stmt = con.prepare(
+            "SELECT
+                    pictures.picture_id,
+                    pictures.picture_path_b64
+                FROM pictures
+                INNER JOIN pictures_face_scans USING (picture_id)
+                WHERE pictures.picture_id = ?1
+                AND pictures_face_scans.detector = 'yunet'
+                AND pictures_face_scans.face_count = 0
+                AND COALESCE(pictures.is_broken, FALSE) IS FALSE",
+        )?;
+
+        let result = stmt
+            .query_map([picture_id.id()], |row| {
+                self.to_face_detection_candidate(row)
+            })?
+            .flatten()
+            .nth(0);
 
         Ok(result)
     }

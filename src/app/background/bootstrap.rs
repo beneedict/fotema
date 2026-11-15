@@ -744,6 +744,7 @@ impl Bootstrap {
             .detach_worker((
                 stop.clone(),
                 data_dir.clone(),
+                cache_dir.clone(),
                 thumbnailer.clone(),
                 photo_repo.clone(),
                 people_repo.clone(),
