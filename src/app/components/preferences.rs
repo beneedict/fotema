@@ -18,6 +18,7 @@ use crate::app::{Settings, SettingsState};
 use crate::fl;
 use crate::host_path;
 use fotema_core::FlatpakPathBuf;
+use fotema_core::thumbnailify::ThumbnailFormat;
 use std::path::PathBuf;
 
 pub struct PreferencesDialog {
@@ -25,6 +26,7 @@ pub struct PreferencesDialog {
     dialog: adw::PreferencesDialog,
     album_sort: adw::ComboRow,
     min_face_px_row: adw::ComboRow,
+    preview_format_row: adw::ComboRow,
 
     settings_state: SettingsState,
 
@@ -60,6 +62,8 @@ pub enum PreferencesInput {
     UpdateFaceDetectionMode(FaceDetectionMode),
 
     UpdateMinFacePx(u32),
+
+    UpdatePreviewFormat(ThumbnailFormat),
 
     UpdateFaceRecognitionAuto(bool),
 
@@ -189,6 +193,21 @@ impl SimpleAsyncComponent for PreferencesDialog {
                         },
                     },
 
+                    #[local_ref]
+                    preview_format_row -> adw::ComboRow {
+                        set_title: &fl!("prefs-processing-preview-format"),
+                        set_subtitle: &fl!("prefs-processing-preview-format", "subtitle"),
+
+                        connect_selected_item_notify[sender] => move |row| {
+                            let format = if row.selected() == 1 {
+                                ThumbnailFormat::Png
+                            } else {
+                                ThumbnailFormat::Jpeg
+                            };
+                            let _ = sender.input_sender().send(PreferencesInput::UpdatePreviewFormat(format));
+                        },
+                    },
+
                     adw::SwitchRow {
                         set_title: &fl!("prefs-processing-recognition-auto"),
                         set_subtitle: &fl!("prefs-processing-recognition-auto", "subtitle"),
@@ -267,6 +286,13 @@ impl SimpleAsyncComponent for PreferencesDialog {
         ]);
         min_face_px_row.set_model(Some(&min_face_px_options));
 
+        let preview_format_row = adw::ComboRow::new();
+        let preview_format_options = gtk::StringList::new(&[
+            &fl!("prefs-processing-preview-format-jpeg"),
+            &fl!("prefs-processing-preview-format-png"),
+        ]);
+        preview_format_row.set_model(Some(&preview_format_options));
+
         let album_sort_row = adw::ComboRow::new();
         let list = gtk::StringList::new(&[
             &fl!("prefs-albums-chronological-sort", "ascending"),
@@ -281,6 +307,7 @@ impl SimpleAsyncComponent for PreferencesDialog {
             settings: settings_state.read().clone(),
             album_sort: album_sort_row.clone(),
             min_face_px_row: min_face_px_row.clone(),
+            preview_format_row: preview_format_row.clone(),
         };
 
         let widgets = view_output!();
@@ -314,6 +341,12 @@ impl SimpleAsyncComponent for PreferencesDialog {
                     _ => 2,
                 };
                 self.min_face_px_row.set_selected(min_face_px_index);
+
+                let preview_format_index = match self.settings.preview_format {
+                    ThumbnailFormat::Png => 1,
+                    ThumbnailFormat::Jpeg => 0,
+                };
+                self.preview_format_row.set_selected(preview_format_index);
             }
             PreferencesInput::UpdateShowSelfies(show_selfies) => {
                 info!("Update show selfies: {}", show_selfies);
@@ -357,6 +390,12 @@ impl SimpleAsyncComponent for PreferencesDialog {
             PreferencesInput::UpdateMinFacePx(min_face_px) => {
                 info!("Update minimum face size: {} px", min_face_px);
                 self.settings.min_face_px = min_face_px;
+                *self.settings_state.write() = self.settings.clone();
+            }
+            PreferencesInput::UpdatePreviewFormat(format) => {
+                info!("Update preview format: {:?}", format);
+                self.settings.preview_format = format;
+                fotema_core::thumbnailify::set_format(format);
                 *self.settings_state.write() = self.settings.clone();
             }
             PreferencesInput::Sort(mode) => {

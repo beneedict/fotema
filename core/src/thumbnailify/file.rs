@@ -14,6 +14,7 @@ use tracing::{debug, info, warn}; // <-- Logging macros
 use url::Url;
 
 use crate::FlatpakPathBuf;
+use crate::thumbnailify::format::{self, ThumbnailFormat};
 use crate::thumbnailify::hash;
 use crate::thumbnailify::{error::ThumbnailError, sizes::ThumbnailSize};
 
@@ -22,13 +23,13 @@ use crate::thumbnailify::{error::ThumbnailError, sizes::ThumbnailSize};
 /// than the equivalent PNG file.
 pub const THUMBNAIL_JPEG_QUALITY: u8 = 90;
 
-/// The file extension of the thumbnail format of an older build. The application
-/// can still read this format. It replaces the format when it finds it. Refer to
-/// `migrate_legacy_png_thumbnails`.
+/// The file extension of the legacy PNG cache. The application can still read
+/// this format. When JPEG is selected it is replaced by `migrate_legacy_png_thumbnails`.
 const LEGACY_EXTENSION: &str = "png";
 
-/// The file extension of the thumbnail format of this build.
-const EXTENSION: &str = "jpg";
+/// Failure markers stay JPEG regardless of the preview format; they are 1x1
+/// sentinels, not previews.
+const FAIL_EXTENSION: &str = "jpg";
 
 pub fn get_thumbnail_path(
     thumbnails_base_dir: &Path,
@@ -41,14 +42,14 @@ pub fn get_thumbnail_path(
 }
 
 /// Gets the thumbnail output path using hash and size.
-/// Format: `{cache_dir}/thumbnails/{size}/{md5_hash}.jpg`
+/// Format: `{cache_dir}/thumbnails/{size}/{md5_hash}.{jpg|png}`
 pub fn get_thumbnail_hash_output(
     thumbnails_base_dir: &Path,
     hash: &str,
     size: ThumbnailSize,
 ) -> PathBuf {
     let output_dir = thumbnails_base_dir.join(size.to_string());
-    let output_file = format!("{}.{}", hash, EXTENSION);
+    let output_file = format!("{}.{}", hash, format::current().extension());
     let path = output_dir.join(output_file);
 
     debug!(
@@ -59,16 +60,17 @@ pub fn get_thumbnail_hash_output(
 }
 
 /// Find a thumbnail file for the given hash and size. The function also accepts
-/// the PNG format of an older build. Thus a new build can use the thumbnail cache
-/// of an older build. The function prefers the JPEG format. It uses the `.png`
-/// file only when no `.jpg` file exists.
+/// the other supported format. Thus a new build can use the cache of an older
+/// build and switching the preview format does not make existing previews
+/// disappear. The current format is preferred.
 pub fn find_existing_thumbnail(
     thumbnails_base_dir: &Path,
     hash: &str,
     size: ThumbnailSize,
 ) -> Option<PathBuf> {
     let output_dir = thumbnails_base_dir.join(size.to_string());
-    for ext in [EXTENSION, LEGACY_EXTENSION] {
+    let current = format::current();
+    for ext in [current.extension(), current.other_extension()] {
         let candidate = output_dir.join(format!("{}.{}", hash, ext));
         if candidate.exists() {
             return Some(candidate);
@@ -110,7 +112,8 @@ fn failed_thumbnail_dir(thumbnails_base_dir: &Path) -> PathBuf {
 }
 
 pub fn get_failed_thumbnail_output(thumbnails_base_dir: &Path, hash: &str) -> PathBuf {
-    let path = failed_thumbnail_dir(thumbnails_base_dir).join(format!("{}.{}", hash, EXTENSION));
+    let path =
+        failed_thumbnail_dir(thumbnails_base_dir).join(format!("{}.{}", hash, FAIL_EXTENSION));
 
     debug!(
         "Constructed fail thumbnail path for hash={}: {:?}",
@@ -128,7 +131,7 @@ pub fn is_failed(thumbnails_base_dir: &Path, host_path: &Path) -> bool {
 
     // An older build writes the marker as a `.png` file. Accept that file also.
     // Then the application does not try a file again that it cannot process.
-    [EXTENSION, LEGACY_EXTENSION]
+    [FAIL_EXTENSION, LEGACY_EXTENSION]
         .iter()
         .any(|ext| fail_dir.join(format!("{}.{}", file_uri_hash, ext)).exists())
 }
@@ -228,6 +231,11 @@ impl MigrationStats {
 pub fn migrate_legacy_png_thumbnails(thumbnails_base_dir: &Path) -> MigrationStats {
     let mut stats = MigrationStats::default();
 
+    // PNG is the selected preview format. Do not convert its cache to JPEG.
+    if format::current() == ThumbnailFormat::Png {
+        return stats;
+    }
+
     let dirs = [
         ThumbnailSize::Small.to_string(),
         ThumbnailSize::Normal.to_string(),
@@ -276,7 +284,7 @@ fn migrate_dir(dir: &Path, marker_only: bool) -> MigrationStats {
         }
 
         let png_len = entry.metadata().map(|m| m.len()).unwrap_or(0) as i64;
-        let jpg_path = png_path.with_extension(EXTENSION);
+        let jpg_path = png_path.with_extension(ThumbnailFormat::Jpeg.extension());
 
         if jpg_path.exists() {
             // A newer build wrote the JPEG file. Thus the PNG file is not necessary.

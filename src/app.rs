@@ -31,7 +31,8 @@ use fotema_core::database;
 use fotema_core::path_encoding;
 use fotema_core::people;
 use fotema_core::search;
-use fotema_core::thumbnailify::Thumbnailer;
+use fotema_core::thumbnailify;
+use fotema_core::thumbnailify::{ThumbnailFormat, Thumbnailer};
 
 use h3o::CellIndex;
 
@@ -172,6 +173,9 @@ pub struct Settings {
     /// Minimum face size (shorter side, thumbnail pixels) shown in Unknown
     /// People and considered by recognition.
     pub min_face_px: u32,
+
+    /// On-disk format for newly generated thumbnails and face crops.
+    pub preview_format: ThumbnailFormat,
 
     /// Sorting for albums.
     /// NOTE: doesn't include folder's album.
@@ -1525,6 +1529,10 @@ impl App {
             .await
             .unwrap_or(FlatpakPathBuf::build(&pic_base_dir, &pic_base_dir));
 
+        let preview_format = ThumbnailFormat::from_str(&gio_settings.string("preview-format"))
+            .unwrap_or_default();
+        thumbnailify::set_format(preview_format);
+
         Ok(Settings {
             show_selfies: gio_settings.boolean("show-selfies"),
             process_motion_photos: gio_settings.boolean("process-motion-photos"),
@@ -1533,6 +1541,7 @@ impl App {
             update_check_enabled: gio_settings.boolean("update-check-enabled"),
             face_recognition_auto: gio_settings.boolean("face-recognition-auto"),
             min_face_px: gio_settings.int("min-face-px").max(0) as u32,
+            preview_format,
             face_detection_mode: FaceDetectionMode::from_str(
                 &gio_settings.string("face-detection-mode"),
             )
@@ -1554,6 +1563,7 @@ impl App {
         gio_settings.set_boolean("update-check-enabled", settings.update_check_enabled)?;
         gio_settings.set_boolean("face-recognition-auto", settings.face_recognition_auto)?;
         gio_settings.set_int("min-face-px", settings.min_face_px as i32)?;
+        gio_settings.set_string("preview-format", settings.preview_format.as_str())?;
         gio_settings.set_string("face-detection-mode", settings.face_detection_mode.as_ref())?;
         gio_settings.set_string("album-sort", settings.album_sort.as_ref())?;
         gio_settings.set_boolean("onboarding-complete", settings.is_onboarding_complete)?;

@@ -4,6 +4,7 @@
 
 pub mod error;
 pub mod file;
+pub mod format;
 pub mod hash;
 pub mod quality;
 pub mod sizes;
@@ -18,6 +19,8 @@ pub use file::get_thumbnail_path;
 pub use file::is_failed;
 pub use file::migrate_legacy_png_thumbnails;
 pub use file::write_failed_thumbnail;
+pub use format::ThumbnailFormat;
+pub use format::{current as current_format, save_preview_image, set_current as set_format};
 pub use hash::compute_hash;
 pub use hash::compute_hash_for_path;
 pub use quality::ThumbnailQuality;

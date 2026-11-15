@@ -22,25 +22,10 @@ use image::DynamicImage;
 use ort::environment::Environment;
 use tracing::{debug, error, info};
 
-/// Save a face crop as JPEG. Faces are stored as JPEG (never PNG) to keep the
-/// on-disk face cache compact. JPEG has no alpha channel, so flatten to RGB.
-fn save_face_jpeg(img: &DynamicImage, path: &Path, quality: u8) {
-    let rgb = img.to_rgb8();
-    let file = match std::fs::File::create(path) {
-        Ok(f) => f,
-        Err(e) => {
-            error!("Failed creating face image {:?}: {}", path, e);
-            return;
-        }
-    };
-    let mut encoder =
-        image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), quality);
-    if let Err(e) = encoder.encode(
-        rgb.as_raw(),
-        rgb.width(),
-        rgb.height(),
-        image::ExtendedColorType::Rgb8,
-    ) {
+/// Save a face crop in the selected preview format (JPEG by default, PNG when
+/// the user selects it in Preferences).
+fn save_face_image(img: &DynamicImage, path: &Path, quality: u8) {
+    if let Err(e) = crate::thumbnailify::save_preview_image(img, path, quality) {
         error!("Failed encoding face image {:?}: {}", path, e);
     }
 }
@@ -290,11 +275,15 @@ impl FaceExtractor {
                 // Stored at 200px (= the widest "unknown people" avatar) so the
                 // grid stays sharp; the 64px picture-view overlay downscales it.
                 let thumbnail = thumbnail.thumbnail(200, 200);
-                let thumbnail_path = self
-                    .thumbnail_base_path
-                    .join(format!("{}_{}_{}.jpg", &thumbnail_hash, index, scan_id));
+                let thumbnail_path = self.thumbnail_base_path.join(format!(
+                    "{}_{}_{}.{}",
+                    &thumbnail_hash,
+                    index,
+                    scan_id,
+                    crate::thumbnailify::current_format().extension()
+                ));
                 // Display-only crop: standard JPEG quality is fine.
-                save_face_jpeg(&thumbnail, &thumbnail_path, 82);
+                save_face_image(&thumbnail, &thumbnail_path, 82);
 
                 let bounds = Rect {
                     x: f.rect.x,
@@ -310,12 +299,16 @@ impl FaceExtractor {
                     bounds.height as u32,
                 );
 
-                let bounds_path = self
-                    .faces_base_path
-                    .join(format!("{}_{}_{}.jpg", &thumbnail_hash, index, scan_id));
+                let bounds_path = self.faces_base_path.join(format!(
+                    "{}_{}_{}.{}",
+                    &thumbnail_hash,
+                    index,
+                    scan_id,
+                    crate::thumbnailify::current_format().extension()
+                ));
                 // This crop is fed to SFace for recognition, so keep quality
                 // high to avoid perturbing the embeddings.
-                save_face_jpeg(&bounds_img, &bounds_path, 95);
+                save_face_image(&bounds_img, &bounds_path, 95);
 
                 Face {
                     thumbnail_path,

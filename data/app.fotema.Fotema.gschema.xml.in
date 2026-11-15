@@ -26,6 +26,10 @@
       <default>32</default>
       <summary>Minimum face size (shorter side, thumbnail pixels) for Unknown People and recognition.</summary>
     </key>
+    <key name="preview-format" type="s">
+      <default>'Jpeg'</default>
+      <summary>On-disk format for newly generated thumbnails and face crops. 'Jpeg' or 'Png'.</summary>
+    </key>
     <key name="album-sort" type="s">
       <default>'Ascending'</default>
       <summary>Sort direction for albums. 'Ascending', 'Descending'.</summary>

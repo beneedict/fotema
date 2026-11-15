@@ -343,6 +343,14 @@ prefs-processing-min-face-px-32 = 32 px
 prefs-processing-min-face-px-48 = 48 px
 prefs-processing-min-face-px-64 = 64 px
 
+# Preview image format (thumbnails and face crops).
+prefs-processing-preview-format = Preview image format
+  .subtitle = JPEG uses less disk space and loads faster. PNG is lossless and supports transparency. Applies to newly generated previews; existing previews are kept.
+
+# Preview image format options.
+prefs-processing-preview-format-jpeg = JPEG (smaller, faster)
+prefs-processing-preview-format-png = PNG (lossless)
+
 # Motion photo processing enabled or disabled.
 # Attributes:
 #   .subtitle - Description of toggle button action.

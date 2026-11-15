@@ -3,7 +3,6 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::io::BufWriter;
 use std::{fs, io, path::Path, path::PathBuf};
 
 use tracing::info;
@@ -18,6 +17,7 @@ use super::{
         THUMBNAIL_JPEG_QUALITY, get_failed_thumbnail_output, get_file_uri,
         get_thumbnail_hash_output, is_thumbnail_up_to_date,
     },
+    format,
     hash::compute_hash,
     sizes::ThumbnailSize,
 };
@@ -249,38 +249,24 @@ pub fn generate_thumbnail(
         return Ok(thumbnail);
     }
 
+    let suffix = format!(".{}.tmp", format::current().extension());
     let named_temp = tempfile::Builder::new()
         .prefix("thumb-")
-        .suffix(".jpg.tmp")
+        .suffix(&suffix)
         .tempfile_in(thumb_dir)?;
 
-    // The application writes a thumbnail as JPEG, not as PNG. For a photo library
-    // the JPEG file is 5 to 10 times smaller. At this size you cannot see the loss
-    // of quality. A JPEG file has no alpha channel. Thus convert the image to RGB.
-    //
-    // NOTE: the application cannot write the XDG text chunks "Thumb::URI",
-    // "Thumb::MTime" and "Thumb::Size" into a JPEG file. It uses the file
-    // modification time instead. Refer to `file::is_thumbnail_up_to_date`.
-    let rgb = thumbnail.to_rgb8();
-
-    {
-        let file = BufWriter::new(fs::File::create(named_temp.path())?);
-        let mut encoder =
-            image::codecs::jpeg::JpegEncoder::new_with_quality(file, THUMBNAIL_JPEG_QUALITY);
-        encoder.encode(
-            rgb.as_raw(),
-            rgb.width(),
-            rgb.height(),
-            image::ExtendedColorType::Rgb8,
-        )?;
-    }
+    // JPEG is the default because it is 5 to 10 times smaller than PNG at this
+    // size. PNG keeps alpha and is lossless; the user can select it in
+    // Preferences. The file mtime is the cache validity marker for both formats.
+    format::save_preview_image(&thumbnail, named_temp.path(), THUMBNAIL_JPEG_QUALITY)?;
 
     named_temp.persist(&thumb_path)?;
 
-    // The new JPEG file replaces the thumbnail of an older build at the same hash.
-    let legacy_path = thumb_path.with_extension("png");
-    if legacy_path.exists() {
-        let _ = fs::remove_file(&legacy_path);
+    // Replace a file in the other format at the same hash. Keep exactly one
+    // preview per hash and format switch.
+    let other_path = thumb_path.with_extension(format::current().other_extension());
+    if other_path != thumb_path && other_path.exists() {
+        let _ = fs::remove_file(&other_path);
     }
 
     Ok(thumbnail)
